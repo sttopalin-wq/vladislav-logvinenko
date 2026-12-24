@@ -30,10 +30,30 @@ const rideStage = $('.ride-stage');
 const carriageBody = $('.carriage-body');
 const doves = $('.doves');
 const nav = $('#nav');
+const phone = matchMedia('(max-width: 760px)');
+
+// ----- for her: one step after another, by the clock -----
+const duo = $('#duo');
+const steps = $$('.chain li');
+let staged = false;
+let stepsOn = false;
+let stepTimers = [];
+function playSteps(on) {
+  if (on === stepsOn) return;
+  stepsOn = on;
+  stepTimers.forEach(clearTimeout);
+  stepTimers = on ? steps.map((step, n) => setTimeout(() => step.classList.add('is-in'), calm.matches ? 0 : n * 480)) : [];
+  if (!on) steps.forEach(step => step.classList.remove('is-in'));
+}
+new IntersectionObserver(([entry]) => {
+  if (!staged && entry.isIntersecting) playSteps(true);
+}, {rootMargin: '0px 0px -30% 0px'}).observe($('.chain'));
+
 const sprite = (element, frame, rows) => { element.style.backgroundPosition = (frame % 2) * 100 + '% ' + Math.floor(frame / 2) * (100 / (rows - 1)) + '%'; };
 const tones = [['.hero', 'clear'], ['.about', 'paper'], ['.photos', 'black'], ['.reviews', 'paper'], ['.contacts', 'black']].map(([selector, tone]) => [$(selector), tone]);
 const menu = $$('.nav a').map(link => [link, $(link.hash)]);
 let lastDrive = 1;
+let goodbye = false;
 let waving = 0;
 
 function follow() {
@@ -45,12 +65,32 @@ function follow() {
 
   const box = ride.getBoundingClientRect();
   if (box.top < view && box.bottom > 0) {
-    const way = calm.matches ? 1 : clamp((view * .35 - box.top) / Math.max(1, box.height - view * .8));
+    const stage = rideStage.offsetHeight;
+    const passed = -box.top / stage;
+    const arrival = phone.matches ? 1.2 : 1.5;
+    const way = calm.matches ? 1 : staged ? clamp((passed + .35) / arrival) : clamp((view * .35 - box.top) / Math.max(1, box.height - view * .8));
     const drive = 1 - ease(clamp((way - .12) / .58));
     rideStage.style.setProperty('--part', ease(clamp(way / .5)).toFixed(4));
     rideStage.style.setProperty('--drive', drive.toFixed(4));
-    rideStage.style.setProperty('--say', ease(clamp((way - .5) / .25)).toFixed(3));
-    rideStage.style.setProperty('--lift', (-Math.abs(Math.sin(drive * 26)) * 7 * Math.min(1, drive * 8)).toFixed(2) + 'px');
+    // After the message the carriage rises, and the two columns unfold under it; it drives off as the stage lets go.
+    const up = staged ? ease(clamp((passed - arrival + .35) / .45)) : 0;
+    const open = staged ? ease(clamp((passed - arrival + .15) / .35)) : 0;
+    const end = box.height / stage - 1;
+    const leave = staged ? ease(clamp((passed - end + .2) / .7)) : 0;
+    const moving = drive || leave;
+    rideStage.style.setProperty('--up', up.toFixed(4));
+    rideStage.style.setProperty('--leave', leave.toFixed(4));
+    rideStage.style.setProperty('--say', (ease(clamp((way - .5) / .25)) * (1 - clamp(up * 2.5))).toFixed(3));
+    rideStage.style.setProperty('--lift', (-Math.abs(Math.sin(moving * 26)) * 7 * Math.min(1, moving * 8)).toFixed(2) + 'px');
+    if (staged) {
+      duo.style.setProperty('--open', open.toFixed(3));
+      duo.inert = open < .5;
+      if (open > .6) playSteps(true);
+      else if (open === 0) playSteps(false);
+      const parting = passed > end - .45;
+      if (parting && !goodbye) wave();
+      goodbye = parting;
+    }
     if (drive < .02 && lastDrive >= .02) wave();
     lastDrive = drive;
   }
@@ -66,8 +106,50 @@ function follow() {
 let scheduled = false;
 const schedule = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(follow); } };
 addEventListener('scroll', schedule, {passive: true});
-addEventListener('resize', schedule);
+
+// The columns share the stage with the carriage at the largest text that fits.
+// Where even the smallest does not (a phone on its side, reduced motion), they stay an ordinary section below the ride.
+function setStage(on) {
+  staged = on;
+  ride.classList.toggle('has-duo', on);
+  if (on && duo.parentNode !== rideStage) rideStage.append(duo);
+  if (!on) {
+    if (duo.parentNode === rideStage) ride.after(duo);
+    duo.inert = false;
+    ['--up', '--leave'].forEach(name => rideStage.style.removeProperty(name));
+  }
+}
+function fitDuo() {
+  let size = 0;
+  if (!calm.matches) {
+    setStage(true);
+    const smallest = phone.matches ? 13 : 14;
+    for (size = phone.matches ? 17 : Math.min(26, Math.max(18, Math.round(innerWidth / 80))); size >= smallest; size -= .5) {
+      duo.style.setProperty('--size', size + 'px');
+      if ($('.side-her').offsetHeight <= duo.clientHeight) break;
+    }
+    if (size < smallest) size = 0;
+  }
+  if (!size) setStage(false);
+  schedule();
+}
+let fittedWidth = 0;
+let fittedHeight = 0;
+addEventListener('resize', () => {
+  // A phone hiding its address bar changes innerHeight but not the stage.
+  if (innerWidth !== fittedWidth || rideStage.offsetHeight !== fittedHeight) {
+    fittedWidth = innerWidth;
+    fittedHeight = rideStage.offsetHeight;
+    fitDuo();
+  }
+  schedule();
+});
+calm.addEventListener('change', fitDuo);
 addEventListener('load', schedule);
+fitDuo();
+fittedWidth = innerWidth;
+fittedHeight = rideStage.offsetHeight;
+document.fonts.ready.then(fitDuo);
 follow();
 
 hint.addEventListener('click', () => $('#about').scrollIntoView());
@@ -97,14 +179,6 @@ const focus = new IntersectionObserver(entries => entries.forEach(entry => {
   focus.unobserve(entry.target);
 }), {rootMargin: '0px 0px -22% 0px'});
 $$('.shot').forEach(shot => focus.observe(shot));
-
-// ----- for her: one step after another -----
-const steps = $$('.chain li');
-new IntersectionObserver((entries, observer) => {
-  if (!entries[0].isIntersecting) return;
-  observer.disconnect();
-  steps.forEach((step, n) => setTimeout(() => step.classList.add('is-in'), calm.matches ? 0 : 150 + n * 480));
-}, {rootMargin: '0px 0px -30% 0px'}).observe($('.chain'));
 
 // ----- for him: the gift opens, the car drives in, the note writes itself -----
 const gift = $('#gift-button');
